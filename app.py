@@ -67,6 +67,15 @@ def extract_text_from_pdf(pdf_path):
 DEFAULT_PDF_URL = "https://storage.googleapis.com/deepmind-media/AlphaEvolve/AlphaEvolve.pdf"
 
 
+def load_local_summary():
+    """Return fallback summary text from PROJECT_SUMMARY.md if present."""
+    try:
+        with open("PROJECT_SUMMARY.md", "r", encoding="utf-8") as f:
+            return f.read()
+    except Exception:
+        return None
+
+
 def get_openai_api_key():
     """Return OpenAI API key from env or Streamlit secrets."""
     key = os.getenv("OPENAI_API_KEY")
