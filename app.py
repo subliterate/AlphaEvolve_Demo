@@ -152,7 +152,19 @@ def get_paper_analysis(pdf_text):
             result = summary_chain.run(paper_text=pdf_text)
         return result
     except Exception as e:
-        return f"Error analyzing paper: {str(e)}"
+        error_msg = str(e)
+        if "insufficient_quota" in error_msg or "429" in error_msg:
+            fallback = load_local_summary()
+            if fallback:
+                return (
+                    "LLM quota exceeded. Showing offline summary from PROJECT_SUMMARY.md.\n\n"
+                    + fallback
+                )
+            return (
+                "LLM quota exceeded. Update billing or use another OPENAI_API_KEY. "
+                "No local fallback available."
+            )
+        return f"Error analyzing paper: {error_msg}"
 
 def get_agent_response(query, context):
     """Get response from the AI agent."""
@@ -191,7 +203,12 @@ def get_agent_response(query, context):
             result = agent_chain.run(query=query, paper_context=context)
         return result
     except Exception as e:
-        return f"Error generating response: {str(e)}"
+        error_msg = str(e)
+        if "insufficient_quota" in error_msg or "429" in error_msg:
+            return (
+                "OpenAI quota exceeded. Please update billing or switch API key, then retry."
+            )
+        return f"Error generating response: {error_msg}"
 
 def run_experiment(experiment_type):
     """Simulate running an experiment based on AlphaEvolve methodology."""
