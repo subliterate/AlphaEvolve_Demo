@@ -1,6 +1,8 @@
 import streamlit as st
 import os
 import PyPDF2
+import tempfile
+import urllib.request
 from langchain_openai import ChatOpenAI
 from langchain.chains import LLMChain
 from langchain.prompts import PromptTemplate
@@ -61,6 +63,43 @@ def extract_text_from_pdf(pdf_path):
             page = reader.pages[page_num]
             text += page.extract_text()
         return text
+
+DEFAULT_PDF_URL = "https://storage.googleapis.com/deepmind-media/AlphaEvolve/AlphaEvolve.pdf"
+
+
+@st.cache_data
+def load_paper_text():
+    """
+    Resolve paper text from (in order):
+    1) env-configured path ALPHAEVOLVE_PDF_PATH
+    2) repo-local AlphaEvolve.pdf
+    3) download from ALPHAEVOLVE_PDF_URL or default DeepMind host
+    4) fallback to PROJECT_SUMMARY.md content
+    Returns (text, source_label, viewer_url)
+    """
+    candidates = []
+    env_path = os.getenv("ALPHAEVOLVE_PDF_PATH")
+    if env_path:
+        candidates.append(os.path.abspath(env_path))
+    repo_default = os.path.join(os.getcwd(), "AlphaEvolve.pdf")
+    candidates.append(repo_default)
+
+    for path in candidates:
+        if os.path.exists(path):
+            return extract_text_from_pdf(path), f"Local file: {path}", None
+
+    pdf_url = os.getenv("ALPHAEVOLVE_PDF_URL", DEFAULT_PDF_URL)
+    try:
+        tmp_path = os.path.join(tempfile.gettempdir(), "AlphaEvolve.pdf")
+        urllib.request.urlretrieve(pdf_url, tmp_path)
+        return extract_text_from_pdf(tmp_path), f"Downloaded from {pdf_url}", pdf_url
+    except Exception as download_error:
+        try:
+            with open("PROJECT_SUMMARY.md", "r", encoding="utf-8") as f:
+                fallback_text = f.read()
+            return fallback_text, "Fallback: PROJECT_SUMMARY.md", None
+        except Exception:
+            return None, f"Unable to load PDF (download error: {download_error})", None
 
 @st.cache_data
 def get_paper_analysis(pdf_text):
@@ -211,237 +250,234 @@ def main():
     # Navigation
     page = st.sidebar.radio("Navigation", ["Paper Summary", "Key Takeaways", "Interactive Demo", "AI Agent Q&A"])
 
-    # PDF path
-    pdf_path = "D:\\OpenSourceLibrary\\AlphaEvolve\\AlphaEvolve.pdf"
+    pdf_text, pdf_source, viewer_url = load_paper_text()
 
-    if os.path.exists(pdf_path):
-        # Extract text from PDF (cached)
-        pdf_text = extract_text_from_pdf(pdf_path)
+    if pdf_text and "paper_analysis" not in st.session_state:
+        st.session_state.paper_analysis = get_paper_analysis(pdf_text)
 
-        # Get paper analysis (cached)
-        if "paper_analysis" not in st.session_state:
-            st.session_state.paper_analysis = get_paper_analysis(pdf_text)
+    analysis = st.session_state.get("paper_analysis", "Paper analysis unavailable. Please provide a PDF or ensure PROJECT_SUMMARY.md exists.")
 
-        analysis = st.session_state.paper_analysis
+    # Display content based on selected page
+    if page == "Paper Summary":
+        st.markdown('<div class="main-header">AlphaEvolve: Academic Paper Summary</div>', unsafe_allow_html=True)
 
-        # Display content based on selected page
-        if page == "Paper Summary":
-            st.markdown('<div class="main-header">AlphaEvolve: Academic Paper Summary</div>', unsafe_allow_html=True)
+        st.info(f"Paper source: {pdf_source}")
 
-            # Display PDF viewer
+        # Display PDF viewer (if we have a URL)
+        if viewer_url:
             st.markdown('<div class="sub-header">Original Paper</div>', unsafe_allow_html=True)
             with st.expander("View Original PDF"):
-                pdf_display = f'<iframe src="https://docs.google.com/viewer?url=https://storage.googleapis.com/deepmind-media/AlphaEvolve/AlphaEvolve.pdf&embedded=true" width="100%" height="600" frameborder="0"></iframe>'
+                pdf_display = f'<iframe src="https://docs.google.com/viewer?url={viewer_url}&embedded=true" width="100%" height="600" frameborder="0"></iframe>'
                 st.markdown(pdf_display, unsafe_allow_html=True)
+        else:
+            st.caption("PDF viewer not available (using local file or fallback content).")
 
-            # Display summary
-            st.markdown('<div class="sub-header">Comprehensive Summary</div>', unsafe_allow_html=True)
-            st.markdown(f'<div class="section">{analysis}</div>', unsafe_allow_html=True)
+        # Display summary
+        st.markdown('<div class="sub-header">Comprehensive Summary</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="section">{analysis}</div>', unsafe_allow_html=True)
 
-        elif page == "Key Takeaways":
-            st.markdown('<div class="main-header">Key Takeaways & Contributions</div>', unsafe_allow_html=True)
+    elif page == "Key Takeaways":
+        st.markdown('<div class="main-header">Key Takeaways & Contributions</div>', unsafe_allow_html=True)
 
-            # Extract key takeaways from the analysis
-            if "Key takeaways" in analysis:
-                takeaways_section = analysis.split("Key takeaways")[1].split("Methodology")[0]
-                st.markdown(f'<div class="section">{"Key takeaways" + takeaways_section}</div>', unsafe_allow_html=True)
+        if "Key takeaways" in analysis:
+            takeaways_section = analysis.split("Key takeaways")[1].split("Methodology")[0]
+            st.markdown(f'<div class="section">{"Key takeaways" + takeaways_section}</div>', unsafe_allow_html=True)
+        else:
+            st.warning("Key takeaways not found in analysis. Ensure the PDF or summary is available.")
 
-            # Extract limitations
-            if "Limitations" in analysis:
-                limitations_section = analysis.split("Limitations")[1].split("Future")[0] if "Future" in analysis else analysis.split("Limitations")[1]
-                st.markdown('<div class="sub-header">Limitations & Issues</div>', unsafe_allow_html=True)
-                st.markdown(f'<div class="section">{"Limitations" + limitations_section}</div>', unsafe_allow_html=True)
+        if "Limitations" in analysis:
+            limitations_section = analysis.split("Limitations")[1].split("Future")[0] if "Future" in analysis else analysis.split("Limitations")[1]
+            st.markdown('<div class="sub-header">Limitations & Issues</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="section">{"Limitations" + limitations_section}</div>', unsafe_allow_html=True)
 
-        elif page == "Interactive Demo":
-            st.markdown('<div class="main-header">AlphaEvolve Interactive Demonstration</div>', unsafe_allow_html=True)
+    elif page == "Interactive Demo":
+        st.markdown('<div class="main-header">AlphaEvolve Interactive Demonstration</div>', unsafe_allow_html=True)
 
-            st.markdown("""
-            This interactive demonstration allows you to explore the core concepts of AlphaEvolve by running simulated experiments
-            that follow the methodology described in the paper.
-            """)
+        st.markdown("""
+        This interactive demonstration allows you to explore the core concepts of AlphaEvolve by running simulated experiments
+        that follow the methodology described in the paper.
+        """)
 
-            demo_type = st.radio(
-                "Select demonstration type:",
-                ["Basic Evolutionary Search", "Advanced Multi-Objective Evolution"]
-            )
+        demo_type = st.radio(
+            "Select demonstration type:",
+            ["Basic Evolutionary Search", "Advanced Multi-Objective Evolution"]
+        )
 
-            if st.button("Run Experiment"):
-                experiment_type = "basic" if demo_type == "Basic Evolutionary Search" else "advanced"
-                results = run_experiment(experiment_type)
+        if st.button("Run Experiment"):
+            experiment_type = "basic" if demo_type == "Basic Evolutionary Search" else "advanced"
+            results = run_experiment(experiment_type)
 
-                # Display results
-                st.markdown('<div class="sub-header">Experiment Results</div>', unsafe_allow_html=True)
-                col1, col2 = st.columns(2)
+            # Display results
+            st.markdown('<div class="sub-header">Experiment Results</div>', unsafe_allow_html=True)
+            col1, col2 = st.columns(2)
 
-                for i, (key, value) in enumerate(results.items()):
-                    if i % 2 == 0:
-                        col1.metric(key, value)
-                    else:
-                        col2.metric(key, value)
-
-                # Visualization
-                st.markdown('<div class="sub-header">Performance Visualization</div>', unsafe_allow_html=True)
-
-                # Generate dummy data for visualization
-                import numpy as np
-                import pandas as pd
-                import matplotlib.pyplot as plt
-
-                generations = np.arange(1, 21 if experiment_type == "advanced" else 11)
-
-                if experiment_type == "basic":
-                    fitness = 0.5 + 0.35 * (1 - np.exp(-0.3 * generations))
-                    data = pd.DataFrame({
-                        "Generation": generations,
-                        "Best Fitness": fitness + np.random.normal(0, 0.02, len(generations)),
-                        "Average Fitness": fitness - 0.15 + np.random.normal(0, 0.03, len(generations))
-                    })
+            for i, (key, value) in enumerate(results.items()):
+                if i % 2 == 0:
+                    col1.metric(key, value)
                 else:
-                    fitness = 0.5 + 0.41 * (1 - np.exp(-0.2 * generations))
-                    data = pd.DataFrame({
-                        "Generation": generations,
-                        "Best Fitness": fitness + np.random.normal(0, 0.02, len(generations)),
-                        "Average Fitness": fitness - 0.2 + np.random.normal(0, 0.03, len(generations)),
-                        "Best Ensemble": fitness + 0.05 + np.random.normal(0, 0.01, len(generations))
-                    })
+                    col2.metric(key, value)
 
-                fig, ax = plt.subplots(figsize=(10, 6))
-                ax.plot(data["Generation"], data["Best Fitness"], 'b-', label="Best Individual")
-                ax.plot(data["Generation"], data["Average Fitness"], 'g-', label="Population Average")
+            # Visualization
+            st.markdown('<div class="sub-header">Performance Visualization</div>', unsafe_allow_html=True)
 
-                if experiment_type == "advanced":
-                    ax.plot(data["Generation"], data["Best Ensemble"], 'r-', label="Ensemble Performance")
+            # Generate dummy data for visualization
+            import numpy as np
+            import pandas as pd
+            import matplotlib.pyplot as plt
 
-                ax.set_xlabel("Generation")
-                ax.set_ylabel("Fitness (Validation Accuracy)")
-                ax.set_title("Evolutionary Progress")
-                ax.legend()
-                ax.grid(True)
+            generations = np.arange(1, 21 if experiment_type == "advanced" else 11)
 
-                st.pyplot(fig)
+            if experiment_type == "basic":
+                fitness = 0.5 + 0.35 * (1 - np.exp(-0.3 * generations))
+                data = pd.DataFrame({
+                    "Generation": generations,
+                    "Best Fitness": fitness + np.random.normal(0, 0.02, len(generations)),
+                    "Average Fitness": fitness - 0.15 + np.random.normal(0, 0.03, len(generations))
+                })
+            else:
+                fitness = 0.5 + 0.41 * (1 - np.exp(-0.2 * generations))
+                data = pd.DataFrame({
+                    "Generation": generations,
+                    "Best Fitness": fitness + np.random.normal(0, 0.02, len(generations)),
+                    "Average Fitness": fitness - 0.2 + np.random.normal(0, 0.03, len(generations)),
+                    "Best Ensemble": fitness + 0.05 + np.random.normal(0, 0.01, len(generations))
+                })
 
-                # Code snippet
-                st.markdown('<div class="sub-header">Sample Implementation</div>', unsafe_allow_html=True)
+            fig, ax = plt.subplots(figsize=(10, 6))
+            ax.plot(data["Generation"], data["Best Fitness"], 'b-', label="Best Individual")
+            ax.plot(data["Generation"], data["Average Fitness"], 'g-', label="Population Average")
 
-                if experiment_type == "basic":
-                    code = """
-                    # Basic AlphaEvolve-inspired implementation
-                    def evolutionary_search(population_size=100, generations=10):
-                        # Initialize population
-                        population = [generate_random_program() for _ in range(population_size)]
+            if experiment_type == "advanced":
+                ax.plot(data["Generation"], data["Best Ensemble"], 'r-', label="Ensemble Performance")
 
-                        for generation in range(generations):
-                            # Evaluate fitness
-                            fitness_scores = [evaluate_fitness(program) for program in population]
+            ax.set_xlabel("Generation")
+            ax.set_ylabel("Fitness (Validation Accuracy)")
+            ax.set_title("Evolutionary Progress")
+            ax.legend()
+            ax.grid(True)
 
-                            # Select parents
-                            parents = tournament_selection(population, fitness_scores)
+            st.pyplot(fig)
 
-                            # Create new population
-                            new_population = []
-                            while len(new_population) < population_size:
-                                # Apply genetic operators
-                                if random.random() < 0.7:  # Crossover
-                                    parent1, parent2 = random.sample(parents, 2)
-                                    child = crossover(parent1, parent2)
-                                else:  # Mutation
-                                    parent = random.choice(parents)
-                                    child = mutate(parent)
+            # Code snippet
+            st.markdown('<div class="sub-header">Sample Implementation</div>', unsafe_allow_html=True)
 
-                                new_population.append(child)
+            if experiment_type == "basic":
+                code = """
+                # Basic AlphaEvolve-inspired implementation
+                def evolutionary_search(population_size=100, generations=10):
+                    # Initialize population
+                    population = [generate_random_program() for _ in range(population_size)]
 
-                            population = new_population
-
-                        # Return best program
+                    for generation in range(generations):
+                        # Evaluate fitness
                         fitness_scores = [evaluate_fitness(program) for program in population]
-                        best_idx = np.argmax(fitness_scores)
-                        return population[best_idx]
-                    """
-                else:
-                    code = """
-                    # Advanced AlphaEvolve-inspired implementation
-                    def multi_objective_evolution(population_size=200, generations=20):
-                        # Initialize diverse population
-                        population = initialize_diverse_population(population_size)
 
-                        # Track Pareto front
-                        pareto_front = []
+                        # Select parents
+                        parents = tournament_selection(population, fitness_scores)
 
-                        for generation in range(generations):
-                            # Multi-objective evaluation (accuracy, complexity)
-                            fitness_scores = [evaluate_multi_objective(program) for program in population]
+                        # Create new population
+                        new_population = []
+                        while len(new_population) < population_size:
+                            # Apply genetic operators
+                            if random.random() < 0.7:  # Crossover
+                                parent1, parent2 = random.sample(parents, 2)
+                                child = crossover(parent1, parent2)
+                            else:  # Mutation
+                                parent = random.choice(parents)
+                                child = mutate(parent)
 
-                            # Update Pareto front
-                            pareto_front = update_pareto_front(pareto_front, population, fitness_scores)
+                            new_population.append(child)
 
-                            # Adaptive mutation rates based on population diversity
-                            mutation_rate = calculate_adaptive_mutation_rate(population)
+                        population = new_population
 
-                            # Tournament selection with elitism
-                            elite = select_elite(population, fitness_scores, elite_size=10)
-                            parents = tournament_selection(population, fitness_scores)
+                    # Return best program
+                    fitness_scores = [evaluate_fitness(program) for program in population]
+                    best_idx = np.argmax(fitness_scores)
+                    return population[best_idx]
+                """
+            else:
+                code = """
+                # Advanced AlphaEvolve-inspired implementation
+                def multi_objective_evolution(population_size=200, generations=20):
+                    # Initialize diverse population
+                    population = initialize_diverse_population(population_size)
 
-                            # Create new population with elitism
-                            new_population = elite.copy()
+                    # Track Pareto front
+                    pareto_front = []
 
-                            while len(new_population) < population_size:
-                                # Apply genetic operators with adaptive rates
-                                if random.random() < 0.65:  # Crossover
-                                    parent1, parent2 = random.sample(parents, 2)
-                                    child = crossover(parent1, parent2)
-                                else:  # Mutation
-                                    parent = random.choice(parents)
-                                    child = mutate(parent, rate=mutation_rate)
+                    for generation in range(generations):
+                        # Multi-objective evaluation (accuracy, complexity)
+                        fitness_scores = [evaluate_multi_objective(program) for program in population]
 
-                                new_population.append(child)
+                        # Update Pareto front
+                        pareto_front = update_pareto_front(pareto_front, population, fitness_scores)
 
-                            population = new_population
+                        # Adaptive mutation rates based on population diversity
+                        mutation_rate = calculate_adaptive_mutation_rate(population)
 
-                        # Create ensemble from Pareto front
-                        ensemble = create_ensemble(pareto_front, max_size=5)
-                        return ensemble
-                    """
+                        # Tournament selection with elitism
+                        elite = select_elite(population, fitness_scores, elite_size=10)
+                        parents = tournament_selection(population, fitness_scores)
 
-                st.code(code, language="python")
+                        # Create new population with elitism
+                        new_population = elite.copy()
 
-        elif page == "AI Agent Q&A":
-            st.markdown('<div class="main-header">Ask the AlphaEvolve Expert</div>', unsafe_allow_html=True)
+                        while len(new_population) < population_size:
+                            # Apply genetic operators with adaptive rates
+                            if random.random() < 0.65:  # Crossover
+                                parent1, parent2 = random.sample(parents, 2)
+                                child = crossover(parent1, parent2)
+                            else:  # Mutation
+                                parent = random.choice(parents)
+                                child = mutate(parent, rate=mutation_rate)
 
-            st.markdown("""
-            Interact with our PhD-level AI agent that has deep knowledge of the AlphaEvolve paper.
-            Ask technical questions about the methodology, results, or implications of the research.
-            """)
+                            new_population.append(child)
 
-            # User input
-            user_question = st.text_input("Enter your question about AlphaEvolve:",
-                                         placeholder="e.g., How does AlphaEvolve compare to other AutoML approaches?")
+                        population = new_population
 
-            if user_question:
-                # Get response from agent
-                response = get_agent_response(user_question, pdf_text)
+                    # Create ensemble from Pareto front
+                    ensemble = create_ensemble(pareto_front, max_size=5)
+                    return ensemble
+                """
 
-                # Display response
-                st.markdown('<div class="sub-header">Expert Response</div>', unsafe_allow_html=True)
-                st.markdown(f'<div class="section">{response}</div>', unsafe_allow_html=True)
+            st.code(code, language="python")
 
-                # Suggest follow-up questions
-                st.markdown('<div class="sub-header">Suggested Follow-up Questions</div>', unsafe_allow_html=True)
+    elif page == "AI Agent Q&A":
+        st.markdown('<div class="main-header">Ask the AlphaEvolve Expert</div>', unsafe_allow_html=True)
 
-                # Generate follow-up questions based on the current question
-                follow_ups = [
-                    "How does AlphaEvolve handle the search space complexity?",
-                    "What are the key innovations in AlphaEvolve compared to traditional genetic programming?",
-                    "Can you explain the fitness evaluation process in AlphaEvolve?",
-                    "What datasets were used to evaluate AlphaEvolve?",
-                    "How does AlphaEvolve address the overfitting problem?"
-                ]
+        st.markdown("""
+        Interact with our PhD-level AI agent that has deep knowledge of the AlphaEvolve paper.
+        Ask technical questions about the methodology, results, or implications of the research.
+        """)
 
-                for question in follow_ups:
-                    if st.button(question):
-                        st.session_state.user_question = question
-                        st.experimental_rerun()
-    else:
-        st.error(f"PDF file not found at {pdf_path}")
+        # User input
+        user_question = st.text_input("Enter your question about AlphaEvolve:",
+                                     placeholder="e.g., How does AlphaEvolve compare to other AutoML approaches?")
+
+        if user_question:
+            # Get response from agent
+            response = get_agent_response(user_question, pdf_text or analysis)
+
+            # Display response
+            st.markdown('<div class="sub-header">Expert Response</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="section">{response}</div>', unsafe_allow_html=True)
+
+            # Suggest follow-up questions
+            st.markdown('<div class="sub-header">Suggested Follow-up Questions</div>', unsafe_allow_html=True)
+
+            # Generate follow-up questions based on the current question
+            follow_ups = [
+                "How does AlphaEvolve handle the search space complexity?",
+                "What are the key innovations in AlphaEvolve compared to traditional genetic programming?",
+                "Can you explain the fitness evaluation process in AlphaEvolve?",
+                "What datasets were used to evaluate AlphaEvolve?",
+                "How does AlphaEvolve address the overfitting problem?"
+            ]
+
+            for question in follow_ups:
+                if st.button(question):
+                    st.session_state.user_question = question
+                    st.experimental_rerun()
 
 if __name__ == "__main__":
     main()
