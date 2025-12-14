@@ -1,9 +1,21 @@
+import os
 import streamlit as st
 from alpha_evolve_demo import AlphaEvolveDemo
 from dotenv import load_dotenv
 
 # Load environment variables
 load_dotenv()
+
+# Helpers
+def get_openai_api_key():
+    """Return OpenAI API key from env or Streamlit secrets."""
+    key = os.getenv("OPENAI_API_KEY")
+    if not key:
+        try:
+            key = st.secrets["OPENAI_API_KEY"]  # type: ignore[attr-defined]
+        except Exception:
+            key = None
+    return key
 
 # Set page configuration
 st.set_page_config(
@@ -102,8 +114,12 @@ with col1:
 with col2:
     generations = st.slider("Number of Generations", min_value=1, max_value=5, value=3, step=1)
 
+api_key = get_openai_api_key()
+if not api_key:
+    st.error("OPENAI_API_KEY is not set. Add it to your environment or .env to run the AlphaEvolve demo.")
+
 # Run evolution
-if st.button("Run AlphaEvolve"):
+if st.button("Run AlphaEvolve") and api_key:
     with st.spinner("Running evolutionary process..."):
         # Create progress bar
         progress_bar = st.progress(0)

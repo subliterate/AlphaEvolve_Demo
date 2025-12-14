@@ -67,6 +67,17 @@ def extract_text_from_pdf(pdf_path):
 DEFAULT_PDF_URL = "https://storage.googleapis.com/deepmind-media/AlphaEvolve/AlphaEvolve.pdf"
 
 
+def get_openai_api_key():
+    """Return OpenAI API key from env or Streamlit secrets."""
+    key = os.getenv("OPENAI_API_KEY")
+    if not key:
+        try:
+            key = st.secrets["OPENAI_API_KEY"]  # type: ignore[attr-defined]
+        except Exception:
+            key = None
+    return key
+
+
 @st.cache_data
 def load_paper_text():
     """
@@ -105,7 +116,11 @@ def load_paper_text():
 def get_paper_analysis(pdf_text):
     """Analyze the paper content using LLM."""
     # Initialize the LLM
-    llm = ChatOpenAI(temperature=0, model="gpt-4o")
+    api_key = get_openai_api_key()
+    if not api_key:
+        return "LLM analysis unavailable: set OPENAI_API_KEY in your environment or .env."
+
+    llm = ChatOpenAI(temperature=0, model="gpt-4o", api_key=api_key)
 
     # Create a prompt template for academic summary
     summary_template = PromptTemplate(
@@ -141,7 +156,11 @@ def get_paper_analysis(pdf_text):
 
 def get_agent_response(query, context):
     """Get response from the AI agent."""
-    llm = ChatOpenAI(temperature=0.2, model="gpt-4o")
+    api_key = get_openai_api_key()
+    if not api_key:
+        return "OpenAI API key missing. Set OPENAI_API_KEY to enable the expert agent."
+
+    llm = ChatOpenAI(temperature=0.2, model="gpt-4o", api_key=api_key)
 
     agent_template = PromptTemplate(
         input_variables=["query", "paper_context"],
@@ -249,6 +268,10 @@ def main():
 
     # Navigation
     page = st.sidebar.radio("Navigation", ["Paper Summary", "Key Takeaways", "Interactive Demo", "AI Agent Q&A"])
+
+    api_key = get_openai_api_key()
+    if not api_key:
+        st.sidebar.warning("OPENAI_API_KEY not set. LLM-based summary and Q&A are disabled until you add it.")
 
     pdf_text, pdf_source, viewer_url = load_paper_text()
 
