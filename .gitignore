@@ -38,3 +38,4 @@ paper_analysis.md
 .vscode/
 *.swp
 *.swo
+.venv/
